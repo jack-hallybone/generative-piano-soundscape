@@ -1,0 +1,3 @@
+# Read-only copies (see each file's header): a copy is never changed here, so this project's formatter must not judge it; only its canonical version changes.
+scripts/secrets-scan.mjs
+scripts/license-check.mjs

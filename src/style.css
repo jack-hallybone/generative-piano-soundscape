@@ -1,0 +1,362 @@
+/* This project's own design, built from scratch: a calm, generative listening app, not a data or productivity tool, so the whole system leans spacious and unhurried rather than dense — no shared theme.css, every token and rule here is this project's own. */
+
+:root {
+  /* Reaches native form-control chrome (the range thumb, the select's own popup) — light-dark() alone doesn't touch that. */
+  color-scheme: light dark;
+
+  /* A warm, dim room at night: parchment/near-black neutrals with one cool, dusky accent (twilight, rain) — never the other way round. */
+  --canvas: light-dark(#f6f1ea, #16141b);
+  --surface: light-dark(#fffcf7, #211d28);
+  --ink: light-dark(#2a241d, #ece7df);
+  --ink-muted: rgb(from var(--ink) r g b / 70%);
+  /* Decorative hairline (panel edges) — not held to 3:1, unlike control-border below. */
+  --border: rgb(from var(--ink) r g b / 12%);
+  /* One alpha clears 3:1 in both schemes: 3.57:1 light, 5.35:1 dark (computed, not eyeballed). */
+  --control-border: rgb(from var(--ink) r g b / 56%);
+  --wash: rgb(from var(--ink) r g b / 9%);
+
+  --accent: light-dark(#4a4f8c, #a6afe8);
+  --on-accent: light-dark(#fdfbf8, #17151f);
+  --warning: light-dark(#7d5a1a, #d5a84a);
+  --danger: light-dark(#a13f3a, #e28981);
+
+  /* Only the settings drawer uses this (#panel below) — a status/warning strip stays flat, read as inline text rather than a floating surface. */
+  --shadow: 0 24px 48px -12px light-dark(rgb(42 36 29 / 16%), rgb(0 0 0 / 50%));
+
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* The one heading in this app reads as a printed title, not a UI label. */
+  --font-serif: ui-serif, Charter, "Iowan Old Style", Georgia, serif;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 1.0625rem;
+  /* 2.25rem before a fleet-wide compactness pass; still the one display-sized line on the page. */
+  --text-display: 1.8rem;
+
+  --weight-medium: 500;
+
+  --radius-sm: 4px;
+  --radius-md: 10px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+
+  /* Airier than a typical control scale on purpose — this page has almost nothing on it, and the space around that is the point — but trimmed about a fifth from the original scale, which read as too generous. */
+  --space-2xs: 0.3rem;
+  --space-sm: 0.7rem;
+  --space-md: 1rem;
+  --space-lg: 1.4rem;
+  --space-xl: 2rem;
+
+  --icon-xs: 1rem;
+
+  --duration: 200ms;
+  --ease: ease;
+
+  /* Narrower than a page measure: this is a single centred column, not a multi-column layout, and two slider columns read calmer than four. */
+  --measure: 36rem;
+}
+
+/* `:root:root` outranks this file's own :root by specificity, since both load from the same stylesheet in source order. */
+@media (prefers-contrast: more) {
+  :root:root {
+    --canvas: light-dark(#ffffff, #000000);
+    --surface: light-dark(#ffffff, #000000);
+    --ink: light-dark(#000000, #ffffff);
+    --ink-muted: rgb(from var(--ink) r g b / 90%);
+    --border: rgb(from var(--ink) r g b / 40%);
+    --control-border: var(--ink);
+    --wash: rgb(from var(--ink) r g b / 16%);
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* Any author rule that sets `display` (.stack below included) outranks the browser's own `dialog:not([open])`-style default for [hidden] by cascade origin alone regardless of specificity — only !important wins it back, which is why #panel ([hidden] plus .stack) needs it here. */
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--canvas);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  font-size-adjust: from-font;
+  /* Relaxed on purpose — an unhurried reading rhythm, not a UI-dense one. */
+  line-height: 1.6;
+}
+
+/* The generative bloom canvas (src/ui/visualiser.ts) sits fixed behind everything at z-index 0, so both of body's children need to sit above it and get an explicit width, since .measure's auto margins would otherwise collapse them to their content size in this flex column. */
+main,
+footer {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+}
+
+main {
+  flex: 1;
+  align-items: center;
+  text-align: center;
+}
+
+/* The settings panel and any status/warning message hold left-read text and a control grid, so they stay full width and left-aligned against main's otherwise-centred column; noscript needs the same separately from its child .panel, since with script disabled that content becomes noscript's own child, not main's. */
+main > noscript,
+main .panel {
+  align-self: stretch;
+  text-align: left;
+}
+
+main > header {
+  margin-block-end: var(--space-md);
+}
+
+/* The quietest line in the footer: the muted tone a step lighter, 4.6:1 on --canvas in light mode, still above WCAG's 4.5:1. Scaling muted's own alpha keeps its stronger prefers-contrast override. */
+#version {
+  color: rgb(from var(--ink-muted) r g b / calc(alpha * 0.93));
+}
+
+h1 {
+  margin: 0;
+  font-family: var(--font-serif);
+  /* Regular, not bold — a printed title, not a shouted one. */
+  font-weight: 400;
+  font-size: var(--text-display);
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+/* Paired with h1 as one title block, the way a printed programme sets a title and its subtitle in the same serif. */
+.subtitle {
+  font-family: var(--font-serif);
+  font-style: italic;
+}
+
+a {
+  border-radius: var(--radius-sm);
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+@media (hover: hover) {
+  a:hover {
+    text-decoration-thickness: 1.5px;
+  }
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+  line-height: normal;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Every button in this app is a soft pill — one consistent, gentle shape, Begin included, rather than a sharp-cornered control. */
+button {
+  align-items: center;
+  justify-content: center;
+  display: inline-flex;
+  gap: var(--space-2xs);
+  padding: 0.55em 1.1em;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  cursor: pointer;
+}
+
+/* The one hero action on the page — bigger and filled, so it reads first. */
+button.primary {
+  padding-inline: 1.6em;
+  font-size: 1.05em;
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+
+button.ghost {
+  background: none;
+  border-color: transparent;
+}
+
+/* Behind `hover: hover` so a touch browser doesn't leave the last-tapped button stuck lit; a veil over whatever fill a variant set, not a flat colour, so .primary keeps its hue instead of flashing to plain wash. */
+@media (hover: hover) {
+  button:hover:not(:disabled) {
+    background-image: linear-gradient(var(--wash), var(--wash));
+  }
+}
+
+select {
+  background: var(--surface);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-md);
+  padding: 0.35em 0.55em;
+}
+
+input:is([type="checkbox"], [type="range"]) {
+  accent-color: var(--accent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The one icon in this app: #panel-toggle's chevron. */
+.icon {
+  block-size: var(--icon-xs);
+  inline-size: var(--icon-xs);
+  flex-shrink: 0;
+}
+
+.caret {
+  transition: transform var(--duration) var(--ease);
+}
+
+#panel-toggle[aria-expanded="true"] .caret {
+  transform: rotate(180deg);
+}
+
+/* Both labels sit in the same grid cell, so the track — and the button — take the width of whichever reads wider, with nothing hard-coded to keep in sync with the copy. The idle one stays in flow via `visibility`, not `display`, so it still counts toward that width; visibility-hidden text also drops out of the button's accessible name, so only the shown label is announced. */
+.toggle-label {
+  display: grid;
+}
+
+.toggle-label > span {
+  grid-area: 1 / 1;
+  visibility: visible;
+}
+
+.toggle-label > span:last-child {
+  visibility: hidden;
+}
+
+#panel-toggle[aria-expanded="true"] .toggle-label > span:first-child {
+  visibility: hidden;
+}
+
+#panel-toggle[aria-expanded="true"] .toggle-label > span:last-child {
+  visibility: visible;
+}
+
+.field {
+  display: grid;
+  gap: var(--space-2xs);
+}
+
+.field-label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+/* The live value output.text-muted sits inside .field-label (see src/ui/panel.ts) — normal weight so the reading (e.g. "unhurried") stays quieter than the label word (e.g. "Pace") it follows. */
+.field-label output {
+  font-weight: 400;
+}
+
+.field input[type="range"] {
+  width: 100%;
+}
+
+.note {
+  font-size: var(--text-sm);
+}
+
+.measure {
+  max-width: var(--measure);
+  margin-inline: auto;
+  padding: var(--space-xl) var(--space-lg);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+/* A flex item's own margin doesn't collapse into the gap, so a <p> child (the subtitle, the share note, the key hint) would stack its margin on top of it. */
+.stack > p {
+  margin: 0;
+}
+
+.stack.md {
+  gap: var(--space-md);
+}
+
+.tile-grid {
+  display: grid;
+  gap: var(--space-sm);
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+}
+
+.tile-grid.lg {
+  gap: var(--space-lg);
+}
+
+.grow {
+  flex: 1;
+}
+
+.text-muted {
+  color: var(--ink-muted);
+}
+
+.text-xs {
+  font-size: var(--text-xs);
+}
+
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  color: var(--ink);
+  padding: var(--space-lg);
+}
+
+.panel.warning {
+  border-color: var(--warning);
+
+  & > strong {
+    color: var(--warning);
+  }
+}
+
+.panel.danger {
+  border-color: var(--danger);
+}
+
+/* The settings drawer floats a little above the page; the status/warning strips (plain .panel) stay flat, read as inline text rather than a card. */
+#panel {
+  box-shadow: var(--shadow);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

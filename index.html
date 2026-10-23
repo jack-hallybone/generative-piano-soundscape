@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- GitHub Pages serves no response headers, so the policy is a meta element — which is also why it can't carry frame-ancestors. Framing is otherwise deliberately not refused: this app holds no data or credential worth defending with a hand-rolled JS check. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'self'; manifest-src 'self'"
+    />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: light)"
+      content="#f6f1ea"
+    />
+    <meta
+      name="theme-color"
+      media="(prefers-color-scheme: dark)"
+      content="#16141b"
+    />
+    <title>Generative Piano Soundscape</title>
+    <meta
+      name="description"
+      content="A gentle, generative soundscape: minimal piano with rain and distant thunder, composed live in the browser."
+    />
+    <!-- Two static files, not one SVG with an internal prefers-color-scheme query — several browsers don't evaluate a media query inside a favicon. -->
+    <link
+      rel="icon"
+      href="./favicon-light.svg"
+      media="(prefers-color-scheme: light)"
+      type="image/svg+xml"
+    />
+    <link
+      rel="icon"
+      href="./favicon-dark.svg"
+      media="(prefers-color-scheme: dark)"
+      type="image/svg+xml"
+    />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  </head>
+  <body>
+    <main class="measure stack">
+      <header class="stack md">
+        <h1>Generative Piano Soundscape</h1>
+        <p class="subtitle text-muted">
+          an endless piano piece, composed as you listen
+        </p>
+      </header>
+
+      <noscript>
+        <p class="panel warning">
+          <strong>No music without JavaScript.</strong> The piece is composed
+          and synthesised here in the page, so there is nothing to play with
+          scripts switched off.
+        </p>
+      </noscript>
+
+      <div class="row">
+        <button id="play" class="primary" type="button">Begin</button>
+        <button
+          id="panel-toggle"
+          class="ghost"
+          type="button"
+          aria-expanded="false"
+          aria-controls="panel"
+        >
+          <span class="toggle-label">
+            <span>Shape the piece</span>
+            <span>Hide controls</span>
+          </span>
+          <svg
+            class="icon caret"
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <!-- Lucide chevron-down, unmodified (THIRD-PARTY-NOTICES.md). -->
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
+      </div>
+
+      <p class="panel danger" id="status" role="status" hidden></p>
+
+      <section class="panel stack" id="panel" hidden>
+        <!-- Built from the settings model by src/ui/panel.ts, so a control the model lacks can't be drawn, and one it has can't be missing. -->
+        <div id="panel-controls" class="stack"></div>
+
+        <div class="row">
+          <button id="randomise" type="button">Random settings</button>
+          <button id="copy-link" type="button">Copy link</button>
+        </div>
+
+        <p class="note text-muted">
+          Everything is generated in this tab, so no two pieces are alike and
+          none of them comes back. <strong>Copy link</strong> shares the
+          settings, not the performance; your volume is never shared or
+          randomised.
+        </p>
+      </section>
+    </main>
+
+    <footer class="row text-muted text-xs measure">
+      <a
+        class="grow text-muted"
+        href="https://jack-hallybone.github.io/"
+        target="_blank"
+        rel="noopener noreferrer"
+        >Made by Jack (and the machines)</a
+      >
+      <a
+        class="text-muted"
+        href="./THIRD-PARTY-NOTICES.md"
+        target="_blank"
+        rel="noopener noreferrer"
+        >Third-party notices</a
+      >
+      <span id="version">v. dev</span>
+    </footer>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
