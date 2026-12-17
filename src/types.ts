@@ -78,8 +78,10 @@ export interface Settings {
   tone: number;
   /** 0..1 — reverb send. */
   reverb: number;
-  /** 0..1 — rain, wind and distant thunder behind the piano. */
+  /** 0..1 — rain, wind and distant thunder behind the piano: how heavy the weather is. */
   storm: number;
+  /** 0..1 — how loud the weather sits against the piano, whatever its weight; 0.5 is the calibrated balance. */
+  rain: number;
   /** 0..1 — master output level. */
   volume: number;
   /** When true the piece drifts through keys on its own. */
@@ -104,6 +106,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tone: 0.3,
   reverb: 0.78,
   storm: 0.29,
+  rain: 0.5,
   volume: 1,
   driftKey: true,
   rootPc: 9,

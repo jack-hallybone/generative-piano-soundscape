@@ -7,6 +7,8 @@ export interface Storm {
   readonly output: AudioNode;
   /** 0..1. Silent at zero. */
   setAmount(amount: number): void;
+  /** 0..1, the weather's loudness relative to the piano, independent of how heavy it is: 0.5 is the calibrated level below, 0 is silent, 1 is 12 dB louder. */
+  setLevel(level: number): void;
   /** Schedule the stochastic events — drips and thunder — covering `[from, to)` in AudioContext seconds. */
   schedule(from: number, to: number): void;
   stop(when?: number): void;
@@ -18,9 +20,19 @@ function level(amount: number): number {
   return Math.pow(amount, 0.5) * 0.077;
 }
 
+/** Squared about the midpoint, so the slider moves in roughly even steps of loudness and still reaches silence. */
+export function relativeLevel(level: number): number {
+  // A non-finite value reaching an AudioParam throws, so it means silence here.
+  return Number.isFinite(level) ? Math.pow(clamp01(level) / 0.5, 2) : 0;
+}
+
 export function createStorm(ctx: AudioContext): Storm {
+  // `amount` drives this one, the listener's relative level drives `output`.
+  const weatherGain = ctx.createGain();
+  weatherGain.gain.value = 0;
   const output = ctx.createGain();
-  output.gain.value = 0;
+  output.gain.value = 1;
+  weatherGain.connect(output);
 
   const rainBuffer = createRainBuffer(ctx, 7);
   const noiseBuffer = createNoiseBuffer(ctx, 9);
@@ -41,14 +53,14 @@ export function createStorm(ctx: AudioContext): Storm {
   const monoLow = ctx.createGain();
   monoLow.gain.value = 0.5;
 
-  stormBus.connect(output);
+  stormBus.connect(weatherGain);
   stormBus.connect(lowBand);
   lowBand.connect(lowInvert);
-  lowInvert.connect(output);
+  lowInvert.connect(weatherGain);
   lowBand.connect(splitter);
   splitter.connect(monoLow, 0);
   splitter.connect(monoLow, 1);
-  monoLow.connect(output);
+  monoLow.connect(weatherGain);
 
   // Two players at slightly different rates, so the seven-second loop never lines up with itself and no period is audible.
   const beds: AudioBufferSourceNode[] = [];
@@ -323,10 +335,15 @@ export function createStorm(ctx: AudioContext): Storm {
       if (amount <= 0.001 || wasSilent) resetEventClocks(now);
 
       // Heavier rain is brighter and closer, light rain a distant hiss.
-      glide(output.gain, level(amount), 0.4, now);
+      glide(weatherGain.gain, level(amount), 0.4, now);
       glide(rainTone.frequency, 3200 + amount * 6000, 0.6, now);
       glide(windGain.gain, 0.16 + amount * 0.44, 0.6, now);
       glide(rumbleGain.gain, 0.06 + amount * 0.26, 0.6, now);
+    },
+
+    setLevel(next: number) {
+      if (disposed) return;
+      glide(output.gain, relativeLevel(next), 0.08, ctx.currentTime);
     },
 
     schedule(from: number, to: number) {
@@ -395,8 +412,8 @@ export function createStorm(ctx: AudioContext): Storm {
 
     stop(when?: number) {
       const at = when ?? ctx.currentTime;
-      output.gain.cancelScheduledValues(at);
-      output.gain.setTargetAtTime(0, at, 0.3);
+      weatherGain.gain.cancelScheduledValues(at);
+      weatherGain.gain.setTargetAtTime(0, at, 0.3);
       cancelEvents(at);
 
       // Clears future weather automation and restarts stochastic placement from the resume time, so a pre-pause thunderclap can't arrive late.
@@ -436,6 +453,7 @@ export function createStorm(ctx: AudioContext): Storm {
         windGain,
         rumbleLow,
         rumbleGain,
+        weatherGain,
         output,
       ])
         node.disconnect();

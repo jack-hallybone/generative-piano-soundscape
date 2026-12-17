@@ -1,7 +1,7 @@
 /** The physical behaviour of a piano string, shared by the synthesiser and the resonance impulse in `reverb.ts`. */
 
 /** Ceiling on oscillators per note, and so on CPU. */
-const MAX_BANDS = 4;
+export const MAX_BANDS = 4;
 /** How far the inharmonic stretch may vary inside one band, in cents, above which the shimmer starts sounding out of tune rather than alive. */
 const MAX_STRETCH_SPREAD_CENTS = 45;
 /** Widest ratio of partial numbers one band may span, since partials an octave apart decay at different rates and sharing one envelope flattens the note. */
@@ -30,13 +30,17 @@ export function inharmonicity(midi: number): number {
 }
 
 /** Splits a note's partials into bands, each detuned as a unit to approximate Fletcher's stiff-string partial law (H. Fletcher, *Normal vibration frequencies of a stiff piano string*, JASA 36, 1964), since `PeriodicWave` only holds whole harmonics. */
-export function bandsFor(B: number, maxPartial: number): [number, number][] {
+export function bandsFor(
+  B: number,
+  maxPartial: number,
+  maxBands = MAX_BANDS,
+): [number, number][] {
   const cents = (n: number): number => 600 * Math.log2(1 + B * n * n);
   const bands: [number, number][] = [];
   let lo = 1;
-  while (lo <= maxPartial && bands.length < MAX_BANDS) {
+  while (lo <= maxPartial && bands.length < maxBands) {
     // The last band takes everything left, since high partials are already dense and inharmonic enough to read as brightness rather than pitch.
-    if (bands.length === MAX_BANDS - 1) {
+    if (bands.length === maxBands - 1) {
       bands.push([lo, maxPartial]);
       break;
     }

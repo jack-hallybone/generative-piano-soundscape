@@ -1,15 +1,36 @@
 /** A piano from oscillators, no samples: partials split into bands, each detuned to where its centre partial should sit since `PeriodicWave` holds only integer harmonics. */
 import type { NoteEvent, PianoEngine } from "../types";
 import { clamp, clampMidi, midiToFreq, range } from "../primitives";
-import { createBodyResponse, createStringResonanceResponse } from "./reverb";
+import {
+  createBodyResponse,
+  createStringResonanceResponse,
+  mixImpulses,
+} from "./reverb";
 import {
   BAND_AUDIBILITY_FLOOR,
+  MAX_BANDS,
   bandsFor,
   inharmonicity,
   stretchCents,
 } from "./strings";
 
-const MAX_VOICES = 42;
+/** Notes allowed to ring at once. A note under the pedal rings for many seconds, so this, not the tempo, is what sets the CPU load. */
+const MAX_VOICES = 32;
+/** Phones and small tablets: the crackle there was the audio thread running out of time, so they get a smaller budget. */
+const MAX_VOICES_LOW_POWER = 20;
+
+/** The top of the keyboard has no dampers on a real piano: those strings ring out whatever the pedal does. */
+const UNDAMPED_FROM_MIDI = 89;
+
+/** 0 below the treble, rising to 1 at the top C: where an oscillator piano gives itself away, and where the changes below apply. */
+function trebleness(midi: number): number {
+  return clamp((midi - 72) / 36, 0, 1);
+}
+
+export interface SynthPianoOptions {
+  /** A smaller voice budget, and none of the quietest extras (the bass "clang" and the damper noise), for devices whose audio thread runs out of time. */
+  lowPower?: boolean;
+}
 
 /** 0..1, and never `NaN`: a non-finite value reaching an AudioParam throws. */
 function toneOf(tone: number): number {
@@ -26,36 +47,47 @@ const VOICED_TONE = 0.3;
 const VOICED = 0.45;
 const OPEN = 0.95;
 
-/** Two straight runs rather than one, since the default sits at 0.3 rather than mid-travel, sweeping the string send about 18 dB end to end. */
-function toneSends(tone: number): {
-  resonance: number;
-  stringSend: number;
-  bodySend: number;
-} {
+/** How the soundboard and the sympathetic strings share the one convolver, set at the voiced point (tone 0.3), where their returns were measured nearly equal. */
+const BODY_WEIGHT = 0.48;
+const STRING_WEIGHT = 0.52;
+
+/** Two straight runs rather than one, since the default sits near 0.3 rather than mid-travel, sweeping the send about 12 dB end to end. Body and strings once had a send each; they now share one, the level being what the tone control was mostly moving. */
+function resonanceSend(tone: number): number {
   const t = toneOf(tone);
   const resonance =
     t <= VOICED_TONE
       ? DRY + (VOICED - DRY) * (t / VOICED_TONE)
       : VOICED + (OPEN - VOICED) * ((t - VOICED_TONE) / (1 - VOICED_TONE));
-  // The string send leads the body send, which follows more gently.
-  return {
-    resonance,
-    stringSend: resonance * 0.24,
-    bodySend: 0.085 + resonance * 0.21,
-  };
+  // The old string and body sends (resonance × 0.24 and 0.085 + resonance × 0.21) at their old return levels (0.9 and 0.5), summed.
+  return resonance * 0.24 * 0.9 + (0.085 + resonance * 0.21) * 0.5;
 }
 
 interface BandPart {
   osc: OscillatorNode;
   gain: GainNode;
-  /** Time constant for this band once the damper falls. */
+  /** Time constant for this band once the damper falls; `Infinity` above the damper line. */
   damper: number;
+  /** When the oscillator is due to stop, so a later stop can only ever bring it forward. */
+  stopAt: number;
+}
+
+/** Bring an oscillator's stop forward, never back (a second `stop()` replaces the first). */
+function stopPartBy(part: BandPart, at: number): void {
+  if (at >= part.stopAt) return;
+  part.stopAt = at;
+  try {
+    part.osc.stop(at);
+  } catch {
+    // Some engines refuse a second stop; the gain envelope still silences it.
+  }
 }
 
 interface Voice {
   midi: number;
   startedAt: number;
   gain: GainNode;
+  /** A rough estimate of how loud the note still is at `at`, for choosing which note to give up when the budget is full. */
+  levelAt(at: number): number;
   cancelScheduled(at: number): void;
   release(at: number): void;
   kill(at: number): void;
@@ -105,43 +137,47 @@ function disconnectOnEnd(
 export function createSynthPiano(
   ctx: AudioContext,
   initialTone: number,
+  options: SynthPianoOptions = {},
 ): PianoEngine {
+  const maxVoices = options.lowPower ? MAX_VOICES_LOW_POWER : MAX_VOICES;
   /** The engine's one live parameter (see `PianoEngine.setTone`). */
   let instrumentTone = toneOf(initialTone);
 
   const output = ctx.createGain();
   output.gain.value = 0.95;
 
-  // The soundboard: everything passes through it at a low level, which is what glues the notes into one instrument rather than a stack of tones.
+  // The soundboard, which glues the notes into one instrument rather than a stack of tones, and the sympathetic resonance of the other strings, ringing because this one is: one convolver holding both impulses.
   const dry = ctx.createGain();
-  const bodySend = ctx.createGain();
-  const bodyReturn = ctx.createGain();
-  const body = ctx.createConvolver();
-  body.normalize = true;
-  body.buffer = createBodyResponse(ctx);
+  const resonanceGain = ctx.createGain();
+  const resonance = ctx.createConvolver();
+  resonance.normalize = false;
+  resonance.buffer = mixImpulses(ctx, [
+    { buffer: createBodyResponse(ctx), weight: BODY_WEIGHT },
+    { buffer: createStringResonanceResponse(ctx), weight: STRING_WEIGHT },
+  ]);
 
-  // Sympathetic resonance: the other strings, ringing because this one is.
-  const stringSend = ctx.createGain();
-  const stringReturn = ctx.createGain();
-  const strings = ctx.createConvolver();
-  strings.normalize = true;
-  strings.buffer = createStringResonanceResponse(ctx);
-
-  // Trimmed for a *mono* feed: sends are taken before the panner, driving both convolver channels fully — about 1.6 dB more energy than a panned pair.
+  // Trimmed for a *mono* feed: the send is taken before the panner, driving both convolver channels fully — about 1.6 dB more energy than a panned pair.
   dry.gain.value = 1;
-  bodyReturn.gain.value = 0.5;
-  stringReturn.gain.value = 0.9;
-  const initialSends = toneSends(instrumentTone);
-  bodySend.gain.value = initialSends.bodySend;
-  stringSend.gain.value = initialSends.stringSend;
+  resonanceGain.gain.value = resonanceSend(instrumentTone);
 
   dry.connect(output);
-  bodySend.connect(body);
-  body.connect(bodyReturn);
-  bodyReturn.connect(output);
-  stringSend.connect(strings);
-  strings.connect(stringReturn);
-  stringReturn.connect(output);
+
+  // Bass on the left, treble on the right, as heard from the player's seat: a handful of shared panners by register rather than one per note, since every node a note holds is paid for on every audio block it rings.
+  const PAN_BUSES = 9;
+  const panBuses = Array.from({ length: PAN_BUSES }, (_, i) => {
+    const node = ctx.createStereoPanner();
+    node.pan.value = ((i / (PAN_BUSES - 1)) * 2 - 1) * 0.38;
+    node.connect(dry);
+    return node;
+  });
+  const panBusFor = (midi: number): StereoPannerNode => {
+    const pan = clamp((midi - 60) / 50, -1, 1);
+    return panBuses[
+      Math.round(((pan + 1) / 2) * (PAN_BUSES - 1))
+    ] as StereoPannerNode;
+  };
+  resonanceGain.connect(resonance);
+  resonance.connect(output);
 
   const noiseBuffer = createWhiteNoiseBuffer(ctx);
   const waveCache = new Map<string, PeriodicWave>();
@@ -203,7 +239,7 @@ export function createSynthPiano(
     const velocity = clamp(note.velocity, 0.02, 1);
     const f0 = midiToFreq(midi);
 
-    if (voices.size >= MAX_VOICES) stealOldest(start);
+    while (voices.size >= maxVoices) stealQuietest(start);
     // A repeated note is not two notes: the hammer strikes a string already in motion and partly cancels it, rather than doubling it.
     for (const existing of voices) {
       if (existing.midi !== midi) continue;
@@ -223,7 +259,10 @@ export function createSynthPiano(
 
     const voiceGain = ctx.createGain();
     // Loudness across the keyboard, judged A-weighted since comparing a 65 Hz note against a 1 kHz one by RMS ignores the ear's ~20 dB extra sensitivity up top.
-    const tilt = Math.pow(2, (60 - midi) / 160);
+    // The extra treble cut is because thin, loud top notes are the clearest tell of a synthesised piano; a real treble string carries far less energy than a bass one.
+    const tilt =
+      Math.pow(2, (60 - midi) / 160) *
+      Math.pow(10, (-5 * trebleness(midi)) / 20);
     // Calibrated so a full ensemble under the pedal peaks around -8 dBFS at the default volume, leaving the soft clipper as a last resort.
     voiceGain.gain.value = Math.pow(velocity, 1.6) * tilt * 1.2;
 
@@ -239,16 +278,12 @@ export function createSynthPiano(
       Math.min(16000, ctx.sampleRate * 0.45),
     );
 
-    const panner = ctx.createStereoPanner();
-    // Bass on the left, treble on the right, as heard from the player's seat.
-    panner.pan.value = clamp((midi - 60) / 50, -1, 1) * 0.38;
+    const panner = panBusFor(midi);
 
     voiceGain.connect(tone);
     tone.connect(panner);
-    panner.connect(dry);
     /** Taken before the panner since the sympathetic response and soundboard aren't placed by register like the struck string, and fed post-pan the body measured 3.2 dB off centre. */
-    tone.connect(bodySend);
-    tone.connect(stringSend);
+    tone.connect(resonanceGain);
 
     const parts: BandPart[] = [];
     const scheduledSources = new ScheduledSourceRegistry();
@@ -260,7 +295,11 @@ export function createSynthPiano(
       1,
       Math.min(44, Math.floor((ctx.sampleRate * 0.45) / f0)),
     );
-    const bands = bandsFor(B, maxPartial);
+    const bands = bandsFor(
+      B,
+      maxPartial,
+      options.lowPower ? MAX_BANDS - 1 : MAX_BANDS,
+    );
 
     // A couple of cents apart gives a beat period of roughly a second, except at the bottom where strings are single or tightly wound and barely beat.
     const spread = midi < 32 ? 0.25 : 1.1 + (108 - midi) * 0.012;
@@ -290,15 +329,27 @@ export function createSynthPiano(
 
       // Dampers take the top off a note before they stop the fundamental.
       const damper =
-        (midi < 50 ? 0.16 : midi < 72 ? 0.09 : 0.05) /
-        (1 + Math.log2(centreN) * 0.35);
+        midi >= UNDAMPED_FROM_MIDI
+          ? Number.POSITIVE_INFINITY
+          : (midi < 50 ? 0.16 : midi < 72 ? 0.09 : 0.05) /
+            (1 + Math.log2(centreN) * 0.35);
 
       /** Two detuned envelopes approximate the "double decay" of coupled unison strings (G. Weinreich, *Coupled piano strings*, JASA 62, 1977) as a cheap imitation, not a model. */
+      // In the treble the split is wider — a bright, quickly dying "prompt" sound over a soft, long "aftersound" — which is much of what separates a real top note from a held electronic tone.
+      const tr = trebleness(midi);
       const unison =
         band === 0
           ? [
-              { level: 0.55, tauScale: 1.3, detune: -spread },
-              { level: 0.5, tauScale: 0.45, detune: spread },
+              {
+                level: 0.55 - 0.2 * tr,
+                tauScale: 1.3 + 0.9 * tr,
+                detune: -spread,
+              },
+              {
+                level: 0.5 + 0.25 * tr,
+                tauScale: 0.45 - 0.2 * tr,
+                detune: spread,
+              },
             ]
           : [{ level: 1, tauScale: 1, detune: 0 }];
 
@@ -322,22 +373,26 @@ export function createSynthPiano(
         bandGain.connect(voiceGain);
         scheduledSources.track(osc, start);
         osc.start(start);
-        parts.push({ osc, gain: bandGain, damper });
+        // Each band stops once its own envelope is ~60 dB down: the upper bands die in a fraction of the time the fundamental takes, and left running they were most of the CPU load.
+        const stopAt = start + attack + tau * string.tauScale * 7;
+        osc.stop(stopAt);
+        parts.push({ osc, gain: bandGain, damper, stopAt });
       }
     }
 
-    addLongitudinalRing(start, f0, midi, velocity, tone, scheduledSources);
+    if (!options.lowPower)
+      addLongitudinalRing(start, f0, midi, velocity, tone, scheduledSources);
 
-    if (velocity > 0.16)
-      addHammerNoise(start, f0, velocity, tone, scheduledSources);
+    if (velocity > 0.16 || midi >= 72)
+      addHammerNoise(start, f0, midi, velocity, tone, scheduledSources);
 
     // Once a note has decayed about 60 dB (inaudible) — roughly eight time constants for the longer unison string — there's nothing left to sustain.
     const soundingFor = Math.min(note.duration, tau0 * 8 + 0.6);
-    const slowestDamper = parts.reduce(
-      (max, p) => Math.max(max, p.damper),
-      0.05,
-    );
     const releaseAt = start + Math.max(0.05, soundingFor);
+    const slowestDamper = Math.min(
+      2,
+      parts.reduce((max, p) => Math.max(max, p.damper), 0.05),
+    );
 
     let cleaned = false;
     let voice: Voice;
@@ -347,7 +402,6 @@ export function createSynthPiano(
       cleaned = true;
       voiceGain.disconnect();
       tone.disconnect();
-      panner.disconnect();
       voices.delete(voice);
       retiredVoices.delete(voice);
     };
@@ -356,6 +410,13 @@ export function createSynthPiano(
       midi,
       startedAt: start,
       gain: voiceGain,
+      levelAt(at: number) {
+        if (at <= start) return voiceLevel;
+        let level = voiceLevel * Math.exp(-(at - start) / (tau0 * 1.3));
+        if (at > releaseScheduledAt)
+          level *= Math.exp(-(at - releaseScheduledAt) / slowestDamper);
+        return level;
+      },
       cancelScheduled(at: number) {
         scheduledSources.cancelStartingAt(at);
       },
@@ -364,23 +425,26 @@ export function createSynthPiano(
         // A repeat or Pause may bring the already-scheduled automatic release forward, but must never extend one already under way.
         if (t >= releaseScheduledAt) return;
         releaseScheduledAt = t;
-        // Each band damps at its own rate: felt lands on a bright partial and a fundamental very differently.
-        const end = t + slowestDamper * 6 + 0.08;
+        // Each band damps at its own rate: felt lands on a bright partial and a fundamental very differently. Undamped treble strings just ring on to their natural stop.
         for (const part of parts) {
+          if (!Number.isFinite(part.damper)) continue;
           part.gain.gain.setTargetAtTime(0, t, part.damper);
-          part.osc.stop(end);
+          stopPartBy(part, t + part.damper * 6 + 0.08);
         }
       },
       kill(at: number) {
         scheduledSources.stopAll(at);
-        for (const part of parts) part.osc.disconnect();
+        for (const part of parts) {
+          part.osc.disconnect();
+          part.gain.disconnect();
+        }
         cleanupVoiceGraph();
       },
     };
 
     voice.release(releaseAt);
     // Only the note's own scheduled release makes a damper sound — `stopAll` calls release() too, and a fistful of simultaneous thuds isn't a real piano noise.
-    if (velocity > 0.12 && midi < 92) {
+    if (!options.lowPower && velocity > 0.12 && midi < UNDAMPED_FROM_MIDI) {
       // How much of the string is still moving when the felt lands, floored at 0.12 for the mechanism noise a damper makes even on an already-dead string.
       const ringing = Math.exp(-(releaseAt - start) / (tau0 * 1.3));
       addDamperNoise(
@@ -390,9 +454,14 @@ export function createSynthPiano(
         scheduledSources,
       );
     }
-    const last = parts.at(-1)?.osc;
-    if (last) {
-      last.onended = cleanupVoiceGraph;
+    // The bands now end at different times, so the voice is done when the last of them is, whichever that turns out to be.
+    let sounding = parts.length;
+    for (const part of parts) {
+      part.osc.onended = () => {
+        part.osc.disconnect();
+        part.gain.disconnect();
+        if (--sounding === 0) cleanupVoiceGraph();
+      };
     }
     voices.add(voice);
   }
@@ -443,6 +512,7 @@ export function createSynthPiano(
   function addHammerNoise(
     start: number,
     f0: number,
+    midi: number,
     velocity: number,
     destination: AudioNode,
     scheduledSources: ScheduledSourceRegistry,
@@ -456,17 +526,25 @@ export function createSynthPiano(
     const bp = ctx.createBiquadFilter();
     bp.type = "bandpass";
     // Mostly an absolute frequency, since even a bass hammer strike makes a broadband knock that scaling with pitch would bury below 300 Hz.
-    bp.frequency.value = clamp(f0 * 2 + 500 + 2200 * velocity, 300, 8000);
-    bp.Q.value = 0.8;
+    // In the treble it settles on a fixed, woody band instead of tracking pitch: the knock of a top note is the action and soundboard, and it is louder relative to the string than anywhere else on the keyboard.
+    const tr = trebleness(midi);
+    const tracking = f0 * 2 + 500 + 2200 * velocity;
+    const woody = 1300 + 1100 * velocity;
+    bp.frequency.value = clamp(tracking * (1 - tr) + woody * tr, 300, 8000);
+    bp.Q.value = 0.8 + tr * 0.6;
 
     const g = ctx.createGain();
     g.gain.setValueAtTime(0, start);
     g.gain.linearRampToValueAtTime(
-      Math.pow(velocity, 2) * 0.16,
+      Math.pow(velocity, 2) * 0.16 * (1 + 1.6 * tr) + 0.012 * tr,
       start + 0.0012,
     );
     // Harder contact is also shorter contact.
-    g.gain.setTargetAtTime(0, start + 0.0012, 0.014 - velocity * 0.006);
+    g.gain.setTargetAtTime(
+      0,
+      start + 0.0012,
+      0.014 - velocity * 0.006 + 0.008 * tr,
+    );
 
     src.connect(bp);
     bp.connect(g);
@@ -474,7 +552,7 @@ export function createSynthPiano(
 
     scheduledSources.track(src, start);
     src.start(start, offset);
-    src.stop(start + 0.09);
+    src.stop(start + 0.14);
     disconnectOnEnd(src, bp, g);
   }
 
@@ -519,18 +597,24 @@ export function createSynthPiano(
     disconnectOnEnd(src, pitched, dark, g);
   }
 
-  function stealOldest(now: number): void {
-    let oldest: Voice | null = null;
+  /** Give up the note that has least left to say — usually one already damped or long decayed, rather than the bass note holding the harmony up. */
+  function stealQuietest(now: number): void {
+    let quietest: Voice | null = null;
+    let quietestLevel = Number.POSITIVE_INFINITY;
     for (const v of voices) {
-      if (!oldest || v.startedAt < oldest.startedAt) oldest = v;
+      const level = v.levelAt(now);
+      if (level < quietestLevel) {
+        quietest = v;
+        quietestLevel = level;
+      }
     }
-    if (oldest) {
+    if (quietest) {
       // Fade it rather than cutting it — a hard stop is an audible click.
-      oldest.gain.gain.setTargetAtTime(0, now, 0.05);
-      oldest.cancelScheduled(now);
-      oldest.release(now);
-      voices.delete(oldest);
-      retiredVoices.add(oldest);
+      quietest.gain.gain.setTargetAtTime(0, now, 0.05);
+      quietest.cancelScheduled(now);
+      quietest.release(now);
+      voices.delete(quietest);
+      retiredVoices.add(quietest);
     }
   }
 
@@ -543,9 +627,11 @@ export function createSynthPiano(
       instrumentTone = toneOf(next);
       // Ramped: the sends carry whole notes, and a step in them is heard as a click through the convolvers.
       const now = ctx.currentTime;
-      const sends = toneSends(instrumentTone);
-      stringSend.gain.setTargetAtTime(sends.stringSend, now, 0.12);
-      bodySend.gain.setTargetAtTime(sends.bodySend, now, 0.12);
+      resonanceGain.gain.setTargetAtTime(
+        resonanceSend(instrumentTone),
+        now,
+        0.12,
+      );
     },
     stopAll(when?: number) {
       const at = when ?? ctx.currentTime;
@@ -572,12 +658,9 @@ export function createSynthPiano(
         roomToneRumble,
         roomToneFilter,
         roomTone,
-        stringReturn,
-        strings,
-        stringSend,
-        bodyReturn,
-        body,
-        bodySend,
+        ...panBuses,
+        resonance,
+        resonanceGain,
         dry,
         output,
       ])

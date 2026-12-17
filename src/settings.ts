@@ -10,12 +10,13 @@ export const SETTING_SLIDERS = [
   "tone",
   "reverb",
   "storm",
+  "rain",
   "volume",
 ] as const;
 export type SettingSliderKey = (typeof SETTING_SLIDERS)[number];
 
-/** Never leaves this browser: opening a link must not raise anyone's volume. */
-export const LOCAL_SLIDERS = ["volume"] as const;
+/** Never leaves this browser: opening a link must not raise anyone's volume, or the rain's. */
+export const LOCAL_SLIDERS = ["rain", "volume"] as const;
 type LocalSliderKey = (typeof LOCAL_SLIDERS)[number];
 export type SharedSliderKey = Exclude<SettingSliderKey, LocalSliderKey>;
 

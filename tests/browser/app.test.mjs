@@ -165,9 +165,9 @@ test("the address bar is the state: a change survives a reload", async () => {
   await page.reload({ waitUntil: "load" });
   assert.equal(await page.locator("#pace").inputValue(), "0.9");
 
-  // Volume is the listener's own: it is neither written to the link nor read back from one, so nothing anyone sends can raise it.
+  // Volume and rain volume are the listener's own: neither is written to the link nor read back from one, so nothing anyone sends can raise them.
   assert.equal(
-    await page.evaluate(() => location.hash.includes("volume")),
+    await page.evaluate(() => /volume|rain=/u.test(location.hash)),
     false,
   );
   assert.deepEqual(broken, []);
@@ -180,6 +180,7 @@ test("a link pasted over the open page takes effect and isn't written over", asy
 
   await page.getByRole("button", { name: "Shape the piece" }).click();
   await page.locator("#volume").fill("0.4");
+  await page.locator("#rain").fill("0.2");
   // A change just before the paste leaves a fragment write pending, which once wrote the old settings back over the pasted ones.
   await page.locator("#pace").fill("0.3");
   await page.evaluate(() => {
@@ -195,6 +196,7 @@ test("a link pasted over the open page takes effect and isn't written over", asy
     true,
   );
   assert.equal(await page.locator("#volume").inputValue(), "0.4");
+  assert.equal(await page.locator("#rain").inputValue(), "0.2");
   assert.deepEqual(broken, []);
   await context.close();
 });

@@ -14,6 +14,7 @@ import { createSynthPiano } from "./audio/pianoSynth";
 import { Scheduler } from "./audio/scheduler";
 import { createStorm, type Storm } from "./audio/storm";
 import {
+  LOCAL_SLIDERS,
   parseSharedSettings,
   randomSettings,
   SETTING_SLIDERS as SLIDERS,
@@ -108,7 +109,9 @@ async function startAudio(): Promise<void> {
       globalThis.AudioContext ??
       (globalThis as unknown as { webkitAudioContext: typeof AudioContext })
         .webkitAudioContext;
-    ctx = new Ctor({ latencyHint: "playback" });
+    const lowPower = isLowPowerDevice();
+    claimPlaybackAudioSession();
+    ctx = createContext(Ctor, lowPower);
 
     // Resumed synchronously inside the gesture, which Safari requires, with the promise awaited before commit.
     const resumePromise = ctx.resume();
@@ -120,7 +123,10 @@ async function startAudio(): Promise<void> {
     master.setBrightness(settings.tone);
 
     /* The visualiser's ONE foothold in this app: it decorates the engine, so dropping the picture is deleting `src/ui/visualiser.ts` and this wrap. */
-    engine = withVisualiser(ctx, createSynthPiano(ctx, settings.tone));
+    engine = withVisualiser(
+      ctx,
+      createSynthPiano(ctx, settings.tone, { lowPower }),
+    );
     engine.output.connect(master.input);
 
     const composer = new PianoComposer(settings);
@@ -128,6 +134,7 @@ async function startAudio(): Promise<void> {
     storm = createStorm(ctx);
     storm.output.connect(master.ambienceInput);
     storm.setAmount(settings.storm);
+    storm.setLevel(settings.rain);
 
     const scheduler = new Scheduler({ ctx, composer, engine });
 
@@ -146,6 +153,45 @@ async function startAudio(): Promise<void> {
       }
     }
     throw error;
+  }
+}
+
+/** Phones and small tablets, whose audio thread is the first thing to run out of time — the cause of the crackle that came and went with busy passages. */
+function isLowPowerDevice(): boolean {
+  const coarse = globalThis.matchMedia?.("(pointer: coarse)").matches ?? false;
+  const cores = navigator.hardwareConcurrency || 8;
+  return coarse || cores <= 4;
+}
+
+/** Rendering at 32 kHz on a phone roughly halves the audio thread's work (measured: 90 s of a dense passage rendered in 7.3 s rather than 17 s), at the cost of everything above 16 kHz, which a phone speaker barely reproduces. A browser that refuses the rate gets its own. */
+const LOW_POWER_SAMPLE_RATE = 32000;
+
+function createContext(
+  Ctor: typeof AudioContext,
+  lowPower: boolean,
+): AudioContext {
+  if (lowPower) {
+    try {
+      return new Ctor({
+        latencyHint: "playback",
+        sampleRate: LOW_POWER_SAMPLE_RATE,
+      });
+    } catch {
+      // Fall through to the device's own rate.
+    }
+  }
+  return new Ctor({ latencyHint: "playback" });
+}
+
+/** iOS mutes Web Audio with the ringer switch unless the page says it is playing media; Safari 17+ has `navigator.audioSession` for that, and elsewhere this does nothing. */
+function claimPlaybackAudioSession(): void {
+  const session = (navigator as { audioSession?: { type: string } })
+    .audioSession;
+  if (!session) return;
+  try {
+    session.type = "playback";
+  } catch {
+    // Older engines may expose it read-only.
   }
 }
 
@@ -258,6 +304,12 @@ const SLIDER_FORMAT: Record<SliderKey, (v: number) => string> = {
       : (["drizzle", "light rain", "steady rain", "downpour", "storm"][
           bucket(v, 5)
         ] as string),
+  rain: (v) =>
+    v < 0.02
+      ? "off"
+      : (["faint", "soft", "balanced", "forward", "loud"][
+          bucket(v, 5)
+        ] as string),
   volume: (v) => `${Math.round(v * 100)}`,
 };
 
@@ -265,11 +317,17 @@ function bucket(v: number, n: number): number {
   return Math.max(0, Math.min(n - 1, Math.floor(v * n)));
 }
 
+/** The filled part of a slider's track, drawn by CSS from this one property. */
+function paintFill(input: HTMLInputElement): void {
+  input.style.setProperty("--fill", `${Number(input.value) * 100}%`);
+}
+
 function syncControls(): void {
   for (const k of SLIDERS) {
     const { input, out } = sliders[k];
     input.value = String(settings[k]);
     out.textContent = SLIDER_FORMAT[k](settings[k]);
+    paintFill(input);
   }
   driftKey.checked = settings.driftKey;
   root.value = String(settings.rootPc);
@@ -289,6 +347,7 @@ function applySettingsChange(): void {
   audio.master.setBrightness(settings.tone);
   audio.composer.updateSettings(settings);
   audio.storm.setAmount(settings.storm);
+  audio.storm.setLevel(settings.rain);
   audio.engine.setTone(settings.tone);
 }
 
@@ -299,6 +358,7 @@ function bindControls(): void {
     sliders[k].input.addEventListener("input", () => {
       settings[k] = Number(sliders[k].input.value);
       sliders[k].out.textContent = SLIDER_FORMAT[k](settings[k]);
+      paintFill(sliders[k].input);
       applySettingsChange();
     });
   }
@@ -426,9 +486,11 @@ function boot(): void {
 
   // A link pasted over this one changes only the fragment, so the page doesn't reload and the controls take it up here. newURL, not location.hash: a pending fragment write can land before this event does.
   globalThis.addEventListener("hashchange", (event) => {
+    // The listener's own levels survive a pasted link; everything else is reset to what the link says.
+    const own = Object.fromEntries(LOCAL_SLIDERS.map((k) => [k, settings[k]]));
     Object.assign(
       settings,
-      { ...DEFAULT_SETTINGS, volume: settings.volume },
+      { ...DEFAULT_SETTINGS, ...own },
       parseSharedSettings(new URL(event.newURL).hash),
     );
     syncControls();

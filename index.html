@@ -56,7 +56,7 @@
         </p>
       </noscript>
 
-      <div class="row">
+      <div class="transport">
         <button id="play" class="primary" type="button">Begin</button>
         <button
           id="panel-toggle"
@@ -91,16 +91,16 @@
         <!-- Built from the settings model by src/ui/panel.ts, so a control the model lacks can't be drawn, and one it has can't be missing. -->
         <div id="panel-controls" class="stack"></div>
 
-        <div class="row">
-          <button id="randomise" type="button">Random settings</button>
-          <button id="copy-link" type="button">Copy link</button>
+        <div class="actions">
+          <button id="randomise" class="quiet" type="button">
+            Random settings
+          </button>
+          <button id="copy-link" class="quiet" type="button">Copy link</button>
         </div>
 
         <p class="note text-muted">
-          Everything is generated in this tab, so no two pieces are alike and
-          none of them comes back. <strong>Copy link</strong> shares the
-          settings, not the performance; your volume is never shared or
-          randomised.
+          Composed live, so no two pieces are alike. A link shares the settings,
+          never your volume or rain volume.
         </p>
       </section>
     </main>

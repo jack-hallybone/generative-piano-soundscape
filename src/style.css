@@ -14,14 +14,13 @@
   /* One alpha clears 3:1 in both schemes: 3.57:1 light, 5.35:1 dark (computed, not eyeballed). */
   --control-border: rgb(from var(--ink) r g b / 56%);
   --wash: rgb(from var(--ink) r g b / 9%);
+  /* The unfilled part of a slider's track. */
+  --track: rgb(from var(--ink) r g b / 18%);
 
   --accent: light-dark(#4a4f8c, #a6afe8);
   --on-accent: light-dark(#fdfbf8, #17151f);
   --warning: light-dark(#7d5a1a, #d5a84a);
   --danger: light-dark(#a13f3a, #e28981);
-
-  /* Only the settings drawer uses this (#panel below) — a status/warning strip stays flat, read as inline text rather than a floating surface. */
-  --shadow: 0 24px 48px -12px light-dark(rgb(42 36 29 / 16%), rgb(0 0 0 / 50%));
 
   --font-sans:
     ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -31,8 +30,8 @@
   --text-xs: 0.75rem;
   --text-sm: 0.8125rem;
   --text-base: 1.0625rem;
-  /* 2.25rem before a fleet-wide compactness pass; still the one display-sized line on the page. */
-  --text-display: 1.8rem;
+  /* The one display-sized line on the page, kept modest: a title, not a banner. */
+  --text-display: clamp(1.35rem, 5.5vw, 1.6rem);
 
   --weight-medium: 500;
 
@@ -67,6 +66,7 @@
     --border: rgb(from var(--ink) r g b / 40%);
     --control-border: var(--ink);
     --wash: rgb(from var(--ink) r g b / 16%);
+    --track: rgb(from var(--ink) r g b / 50%);
   }
 }
 
@@ -117,7 +117,7 @@ main .panel {
 }
 
 main > header {
-  margin-block-end: var(--space-md);
+  margin-block: var(--space-xl) var(--space-md);
 }
 
 /* The quietest line in the footer: the muted tone a step lighter, 4.6:1 on --canvas in light mode, still above WCAG's 4.5:1. Scaling muted's own alpha keeps its stronger prefers-contrast override. */
@@ -139,18 +139,20 @@ h1 {
 .subtitle {
   font-family: var(--font-serif);
   font-style: italic;
+  font-size: clamp(0.9rem, 3.8vw, var(--text-base));
 }
 
 a {
   border-radius: var(--radius-sm);
   color: var(--accent);
   text-decoration: underline;
-  text-underline-offset: 0.15em;
+  text-decoration-color: rgb(from currentColor r g b / 35%);
+  text-underline-offset: 0.2em;
 }
 
 @media (hover: hover) {
   a:hover {
-    text-decoration-thickness: 1.5px;
+    text-decoration-color: currentColor;
   }
 }
 
@@ -167,49 +169,138 @@ button:disabled {
   cursor: default;
 }
 
-/* Every button in this app is a soft pill — one consistent, gentle shape, Begin included, rather than a sharp-cornered control. */
+/* Every button is a soft pill, quiet by default; only Begin is filled. */
 button {
   align-items: center;
   justify-content: center;
   display: inline-flex;
   gap: var(--space-2xs);
-  padding: 0.55em 1.1em;
-  border: 1px solid var(--control-border);
+  min-block-size: 2.5rem;
+  padding: 0.5em 1.1em;
+  border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  background: var(--surface);
+  background: none;
   cursor: pointer;
+  transition: background-color var(--duration) var(--ease);
 }
 
-/* The one hero action on the page — bigger and filled, so it reads first. */
+/* The one hero action on the page, so it reads first. */
 button.primary {
-  padding-inline: 1.6em;
-  font-size: 1.05em;
+  min-inline-size: 7.5rem;
   background: var(--accent);
   border-color: transparent;
   color: var(--on-accent);
 }
 
-button.ghost {
-  background: none;
+button:is(.ghost, .quiet) {
   border-color: transparent;
+  color: var(--ink-muted);
 }
 
-/* Behind `hover: hover` so a touch browser doesn't leave the last-tapped button stuck lit; a veil over whatever fill a variant set, not a flat colour, so .primary keeps its hue instead of flashing to plain wash. */
+button.quiet {
+  font-size: var(--text-sm);
+  padding-inline: 0.8em;
+}
+
+/* Behind `hover: hover` so a touch browser doesn't leave the last-tapped button stuck lit; a veil over whatever fill a variant set, so .primary keeps its hue. */
 @media (hover: hover) {
   button:hover:not(:disabled) {
     background-image: linear-gradient(var(--wash), var(--wash));
+    color: var(--ink);
+  }
+
+  button.primary:hover:not(:disabled) {
+    color: var(--on-accent);
   }
 }
 
+/* A select drawn as plain text with a hairline under it, so the key reads as words rather than a form. */
 select {
-  background: var(--surface);
-  border: 1px solid var(--control-border);
-  border-radius: var(--radius-md);
-  padding: 0.35em 0.55em;
+  appearance: none;
+  background: none;
+  border: 0;
+  border-block-end: 1px solid var(--control-border);
+  border-radius: 0;
+  padding: 0.2em 1.1em 0.2em 0.1em;
+  font-size: var(--text-sm);
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position:
+    right 0.45em center,
+    right 0.15em center;
+  background-size: 0.3em 0.3em;
+  background-repeat: no-repeat;
+  cursor: pointer;
 }
 
-input:is([type="checkbox"], [type="range"]) {
+/* Native popups take their colours from the page, not the select's transparent face. */
+select option {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+input[type="checkbox"] {
   accent-color: var(--accent);
+  margin: 0;
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+/* A hairline track that fills to the thumb (main.ts writes --fill), with a small round thumb and a touch target taller than the line it sits on. */
+input[type="range"] {
+  appearance: none;
+  inline-size: 100%;
+  block-size: 1.75rem;
+  margin: 0;
+  background: none;
+  cursor: pointer;
+  --fill-track: linear-gradient(
+    to right,
+    var(--accent) var(--fill, 50%),
+    var(--track) var(--fill, 50%)
+  );
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  block-size: 2px;
+  border-radius: 2px;
+  background: var(--fill-track);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  margin-block-start: calc(1px - 0.4375rem);
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  transition: transform var(--duration) var(--ease);
+}
+
+input[type="range"]::-moz-range-track {
+  block-size: 2px;
+  border-radius: 2px;
+  background: var(--track);
+}
+
+input[type="range"]::-moz-range-progress {
+  block-size: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+input[type="range"]::-moz-range-thumb {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+input[type="range"]:active::-webkit-slider-thumb {
+  transform: scale(1.25);
 }
 
 :focus-visible {
@@ -232,7 +323,7 @@ input:is([type="checkbox"], [type="range"]) {
   transform: rotate(180deg);
 }
 
-/* Both labels sit in the same grid cell, so the track — and the button — take the width of whichever reads wider, with nothing hard-coded to keep in sync with the copy. The idle one stays in flow via `visibility`, not `display`, so it still counts toward that width; visibility-hidden text also drops out of the button's accessible name, so only the shown label is announced. */
+/* Both labels sit in the same grid cell, so the button takes the width of whichever reads wider. The idle one stays in flow via `visibility`, which also drops it from the accessible name. */
 .toggle-label {
   display: grid;
 }
@@ -254,27 +345,105 @@ input:is([type="checkbox"], [type="range"]) {
   visibility: visible;
 }
 
+/* The transport: Begin and the controls toggle, centred under the title. */
+.transport {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+/* The controls: three small titled groups on the page itself, no card around them. */
+#panel {
+  gap: var(--space-lg);
+  margin-block-start: var(--space-lg);
+  padding-block-start: var(--space-xl);
+  border-block-start: 1px solid var(--border);
+}
+
+#panel-controls {
+  display: grid;
+  gap: var(--space-xl);
+}
+
+.groups {
+  display: grid;
+  gap: var(--space-xl) calc(var(--space-xl) * 1.25);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+
+.group-title {
+  margin: 0 0 var(--space-sm);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--ink-muted);
+}
+
+.group-body {
+  display: grid;
+  gap: var(--space-md);
+}
+
+/* Label left, its reading right, the slider under both. */
 .field {
   display: grid;
-  gap: var(--space-2xs);
+}
+
+.field > .field-label {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
 }
 
 .field-label {
   font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
 }
 
-/* The live value output.text-muted sits inside .field-label (see src/ui/panel.ts) — normal weight so the reading (e.g. "unhurried") stays quieter than the label word (e.g. "Pace") it follows. */
 .field-label output {
-  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 
-.field input[type="range"] {
-  width: 100%;
+.key-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-lg);
+}
+
+.inline,
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.inline > .field-label {
+  color: var(--ink-muted);
+}
+
+.check {
+  cursor: pointer;
 }
 
 .note {
   font-size: var(--text-sm);
+}
+
+#panel-controls .note:empty {
+  display: none;
+}
+
+/* The two actions and the line under them read as one block. */
+.actions + .note {
+  margin-block-start: calc(var(--space-sm) - var(--space-lg));
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+  margin-inline-start: -0.8em;
 }
 
 .measure {
@@ -296,23 +465,14 @@ input:is([type="checkbox"], [type="range"]) {
   gap: var(--space-sm);
 }
 
-/* A flex item's own margin doesn't collapse into the gap, so a <p> child (the subtitle, the share note, the key hint) would stack its margin on top of it. */
-.stack > p {
+/* A flex item's own margin doesn't collapse into the gap, so a <p> child would stack its margin on top of it. */
+.stack > p,
+.group-body > p {
   margin: 0;
 }
 
 .stack.md {
   gap: var(--space-md);
-}
-
-.tile-grid {
-  display: grid;
-  gap: var(--space-sm);
-  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
-}
-
-.tile-grid.lg {
-  gap: var(--space-lg);
 }
 
 .grow {
@@ -327,12 +487,24 @@ input:is([type="checkbox"], [type="range"]) {
   font-size: var(--text-xs);
 }
 
+/* The footer recedes: muted links that only underline on hover. */
+footer a {
+  color: inherit;
+  text-decoration-color: transparent;
+}
+
+@media (hover: hover) {
+  footer a:hover {
+    text-decoration-color: currentColor;
+  }
+}
+
+/* Status and warning strips: flat, read as inline text rather than a card. */
 .panel {
-  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   color: var(--ink);
-  padding: var(--space-lg);
+  padding: var(--space-md) var(--space-lg);
 }
 
 .panel.warning {
@@ -347,9 +519,13 @@ input:is([type="checkbox"], [type="range"]) {
   border-color: var(--danger);
 }
 
-/* The settings drawer floats a little above the page; the status/warning strips (plain .panel) stay flat, read as inline text rather than a card. */
-#panel {
-  box-shadow: var(--shadow);
+/* The controls are the one exception to .panel: no frame at all. */
+#panel.panel {
+  border-inline: 0;
+  border-block-end: 0;
+  border-radius: 0;
+  padding-inline: 0;
+  padding-block-end: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

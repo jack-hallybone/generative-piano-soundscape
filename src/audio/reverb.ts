@@ -77,6 +77,45 @@ export function createImpulseResponse(
   return buffer;
 }
 
+/** The gain a `ConvolverNode` with `normalize = true` applies to `buffer`, as the Web Audio spec defines it, so impulses can be mixed into one buffer and still land where they did on their own convolvers. */
+export function convolverNormalisation(buffer: AudioBuffer): number {
+  const GAIN_CALIBRATION = 0.00125;
+  const GAIN_CALIBRATION_SAMPLE_RATE = 44100;
+  const MIN_POWER = 0.000125;
+  let sum = 0;
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const d = buffer.getChannelData(ch);
+    for (let i = 0; i < d.length; i++) sum += (d[i] as number) ** 2;
+  }
+  let power = Math.sqrt(sum / (buffer.numberOfChannels * buffer.length));
+  if (!Number.isFinite(power) || power < MIN_POWER) power = MIN_POWER;
+  return (
+    (GAIN_CALIBRATION / power) *
+    (GAIN_CALIBRATION_SAMPLE_RATE / buffer.sampleRate)
+  );
+}
+
+/** Several impulses summed into one stereo buffer, each normalised as its own convolver would have been and then weighted; for a `ConvolverNode` with `normalize = false`. One convolver costs the same whatever it holds, so this halves the reverb's CPU against running each impulse on its own node. */
+export function mixImpulses(
+  ctx: BaseAudioContext,
+  parts: readonly { buffer: AudioBuffer; weight: number }[],
+): AudioBuffer {
+  const length = Math.max(1, ...parts.map((p) => p.buffer.length));
+  const out = ctx.createBuffer(2, length, ctx.sampleRate);
+  for (const { buffer, weight } of parts) {
+    const scale = convolverNormalisation(buffer) * weight;
+    for (let ch = 0; ch < 2; ch++) {
+      const src = buffer.getChannelData(
+        Math.min(ch, buffer.numberOfChannels - 1),
+      );
+      const dst = out.getChannelData(ch);
+      for (let i = 0; i < src.length; i++)
+        dst[i] = (dst[i] as number) + (src[i] as number) * scale;
+    }
+  }
+  return out;
+}
+
 /** A short, dark impulse standing in for the piano's own soundboard — the box the strings are bolted to, not the room it sits in. */
 export function createBodyResponse(ctx: BaseAudioContext): AudioBuffer {
   return createImpulseResponse(ctx, {
@@ -109,7 +148,7 @@ export function createStringResonanceResponse(
 
   // A whole tone apart rather than every semitone: neighbouring resonances overlap enough to cover the gaps, at half the build cost.
   const LOW_MIDI = 33;
-  const HIGH_MIDI = 85;
+  const HIGH_MIDI = 96;
   const PARTIALS = 3;
 
   const left = buffer.getChannelData(0);

@@ -1,7 +1,12 @@
-/** The three DSP properties whose failure is a hearing-safety issue or an audible defect invisible from reading the code. */
+/** The DSP properties whose failure is a hearing-safety issue or an audible defect invisible from reading the code. */
 import { describe, expect, it } from "vitest";
 import { softClipCurve } from "../src/audio/master";
-import { createStringResonanceResponse } from "../src/audio/reverb";
+import {
+  convolverNormalisation,
+  createStringResonanceResponse,
+  mixImpulses,
+} from "../src/audio/reverb";
+import { relativeLevel } from "../src/audio/storm";
 import { createNoiseBuffer } from "../src/audio/buffers";
 
 /** A `BaseAudioContext` with just enough of it to build buffers. */
@@ -102,5 +107,32 @@ describe("the weather's sub-bass", () => {
       r2 += dr * dr;
     }
     expect(Math.abs(dot / Math.sqrt(l2 * r2))).toBeLessThan(0.4);
+  });
+});
+
+describe("the shared reverb impulses", () => {
+  it("lands each impulse where its own normalising convolver would have", () => {
+    // Merging impulses onto one convolver halves the reverb's CPU, but only keeps the mix if each is scaled exactly as `normalize = true` would have scaled it.
+    const ctx = fakeContext();
+    const a = createStringResonanceResponse(ctx, 0.5);
+    const mixed = mixImpulses(ctx, [{ buffer: a, weight: 0.5 }]);
+    const scale = convolverNormalisation(a) * 0.5;
+    for (const i of [10, 500, 4000]) {
+      expect(mixed.getChannelData(0)[i]).toBeCloseTo(
+        (a.getChannelData(0)[i] as number) * scale,
+        9,
+      );
+    }
+    expect(Number.isFinite(scale) && scale > 0).toBe(true);
+  });
+});
+
+describe("the rain volume", () => {
+  it("is silent at the bottom, unchanged in the middle and never runs away at the top", () => {
+    expect(relativeLevel(0)).toBe(0);
+    expect(relativeLevel(0.5)).toBeCloseTo(1, 9);
+    expect(relativeLevel(1)).toBeCloseTo(4, 9);
+    expect(relativeLevel(7)).toBeCloseTo(4, 9);
+    expect(relativeLevel(Number.NaN)).toBeGreaterThanOrEqual(0);
   });
 });

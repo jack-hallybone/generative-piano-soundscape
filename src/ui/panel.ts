@@ -10,6 +10,7 @@ const SLIDER_LABELS: Record<SettingSliderKey, string> = {
   tone: "Tone",
   reverb: "Space",
   storm: "Storm",
+  rain: "Rain volume",
   volume: "Volume",
 };
 
@@ -69,11 +70,31 @@ const select = (id: string, options: [string, string][]): HTMLSelectElement => {
 };
 
 /** `rootName` is passed in rather than imported, since `ui/` does not reach into `music/`. */
+/** Two quiet groups: what is played, and how it is heard. Every slider lands in one, since an unlisted one falls through to the second. */
+const MUSIC_SLIDERS: readonly SettingSliderKey[] = [
+  "pace",
+  "density",
+  "melody",
+  "tone",
+];
+
 export function buildPanel(
   mount: HTMLElement,
   rootName: (pc: number) => string,
 ): Panel {
-  const grid = el("div", "tile-grid lg");
+  const group = (title: string): [HTMLElement, HTMLElement] => {
+    const section = el("section", "group");
+    const heading = el("h2", "group-title");
+    heading.textContent = title;
+    const body = el("div", "group-body");
+    section.append(heading, body);
+    return [section, body];
+  };
+  const [music, musicBody] = group("Music");
+  const [sound, soundBody] = group("Sound");
+  const grid = el("div", "groups");
+  grid.append(music, sound);
+
   const sliders = {} as Panel["sliders"];
   for (const key of SETTING_SLIDERS) {
     const out = el("output", "text-muted");
@@ -86,13 +107,15 @@ export function buildPanel(
       max: "1",
       step: "0.01",
     });
-    grid.append(field("field", `${SLIDER_LABELS[key]} `, input, out));
+    (MUSIC_SLIDERS.includes(key) ? musicBody : soundBody).append(
+      field("field", SLIDER_LABELS[key], input, out),
+    );
     sliders[key] = { input, out };
   }
 
   const driftKey = el("input");
   Object.assign(driftKey, { id: "drift-key", type: "checkbox" });
-  const driftField = el("label", "row");
+  const driftField = el("label", "check");
   const driftLabel = el("span", "field-label");
   driftLabel.textContent = "Let the key wander";
   driftField.append(driftKey, driftLabel);
@@ -105,12 +128,19 @@ export function buildPanel(
     "mode",
     MODE_IDS.map((id) => [id, MODE_LABELS[id]]),
   );
-  const keyRow = el("div", "row");
-  keyRow.append(field("row", "Root", root), field("row", "Mode", mode));
+  const keyRow = el("div", "key-row");
+  keyRow.append(
+    field("inline", "Root", root),
+    field("inline", "Mode", mode),
+    driftField,
+  );
 
   // While the key wanders, Root and Mode set the key the piece returns to, not the one sounding now.
   const keyHint = el("p", "note text-muted");
 
-  mount.replaceChildren(grid, driftField, keyRow, keyHint);
+  const [key, keyBody] = group("Key");
+  keyBody.append(keyRow, keyHint);
+
+  mount.replaceChildren(grid, key);
   return { sliders, driftKey, root, mode, keyHint };
 }

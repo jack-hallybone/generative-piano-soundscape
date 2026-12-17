@@ -1,6 +1,10 @@
-/** The master bus: engines -> tone shelves -> [dry + reverb send] -> gentle compression -> volume -> soft clip -> speakers; the clip exists because a dozen notes under a held pedal can stack past 0 dBFS. */
+/** The master bus: engines -> tone shelves -> [dry + reverb send] -> gentle compression -> volume -> limiter -> soft clip -> speakers. The limiter keeps peaks out of the clipper, whose flat ends would otherwise square them off into an audible crackle. */
 import { clamp01 } from "../primitives";
-import { createImpulseResponse, createRoomResponse } from "./reverb";
+import {
+  createImpulseResponse,
+  createRoomResponse,
+  mixImpulses,
+} from "./reverb";
 
 export interface MasterChain {
   /** Audio engines connect here. */
@@ -12,6 +16,9 @@ export interface MasterChain {
   setBrightness(value: number): void;
   dispose(): void;
 }
+
+/** The room's share of the shared reverb impulse, against the hall's 1: what the room's own send and return (0.215 × 0.85) came to against the hall's send (0.556) at the default Space of 0.78. */
+const ROOM_IN_HALL = 0.33;
 
 export function createMasterChain(ctx: AudioContext): MasterChain {
   const input = ctx.createGain();
@@ -32,23 +39,21 @@ export function createMasterChain(ctx: AudioContext): MasterChain {
 
   const dry = ctx.createGain();
   const send = ctx.createGain();
-  const wet = ctx.createGain();
 
+  // The hall and the small room the instrument stands in, in one convolver at the balance they had at the default Space setting; two convolvers were a large share of the CPU on a phone. Each impulse is normalised as a convolver would have done it, since a peak-normalised impulse sums the energy of thousands of samples and comes back far louder than it went in.
   const convolver = ctx.createConvolver();
-  // Without normalisation a peak-normalised impulse sums the energy of thousands of samples and comes back far louder than it went in.
-  convolver.normalize = true;
-  convolver.buffer = createImpulseResponse(ctx, {
-    seconds: 3.6,
-    decay: 3.0,
-    brightness: 0.5,
-  });
-
-  // The room the instrument stands in, always present, since without it "dry" would mean an anechoic chamber.
-  const roomSend = ctx.createGain();
-  const roomReturn = ctx.createGain();
-  const room = ctx.createConvolver();
-  room.normalize = true;
-  room.buffer = createRoomResponse(ctx);
+  convolver.normalize = false;
+  convolver.buffer = mixImpulses(ctx, [
+    {
+      buffer: createImpulseResponse(ctx, {
+        seconds: 3.6,
+        decay: 3.0,
+        brightness: 0.5,
+      }),
+      weight: 1,
+    },
+    { buffer: createRoomResponse(ctx), weight: ROOM_IN_HALL },
+  ]);
 
   const bus = ctx.createGain();
   const ambience = ctx.createGain();
@@ -65,6 +70,14 @@ export function createMasterChain(ctx: AudioContext): MasterChain {
 
   const master = ctx.createGain();
 
+  // A fast, hard-kneed compressor as a peak limiter, so a pile-up under the pedal (or loud weather) is turned down rather than clipped.
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = -4;
+  limiter.knee.value = 0;
+  limiter.ratio.value = 20;
+  limiter.attack.value = 0.002;
+  limiter.release.value = 0.2;
+
   const safety = ctx.createWaveShaper();
   safety.curve = softClipCurve();
   safety.oversample = "2x";
@@ -75,19 +88,15 @@ export function createMasterChain(ctx: AudioContext): MasterChain {
 
   highShelf.connect(dry);
   highShelf.connect(send);
-  highShelf.connect(roomSend);
   send.connect(convolver);
-  convolver.connect(wet);
-  roomSend.connect(room);
-  room.connect(roomReturn);
+  convolver.connect(bus);
 
   dry.connect(bus);
-  wet.connect(bus);
-  roomReturn.connect(bus);
 
   bus.connect(glue);
   glue.connect(master);
-  master.connect(safety);
+  master.connect(limiter);
+  limiter.connect(safety);
   safety.connect(ctx.destination);
 
   const ramp = (param: AudioParam, value: number): void => {
@@ -106,13 +115,9 @@ export function createMasterChain(ctx: AudioContext): MasterChain {
     },
     setReverb(value) {
       const v = clamp01(value);
-      // Even at the top of the range the dry signal stays dominant — this is a piano in a room, not a pad.
-      ramp(send.gain, Math.pow(v, 1.2) * 0.75);
-      ramp(wet.gain, 1);
+      // Even at the top of the range the dry signal stays dominant — this is a piano in a room, not a pad. The floor keeps a trace of the room at "dry", so it never means an anechoic chamber; at the default 0.78 the hall sits exactly where it always did.
+      ramp(send.gain, 0.08 + 0.476 * Math.pow(v / 0.78, 1.2));
       ramp(dry.gain, 1 - v * 0.18);
-      // The small room recedes as the hall arrives, so the two don't stack.
-      ramp(roomSend.gain, 0.34 - v * 0.16);
-      ramp(roomReturn.gain, 0.85);
     },
     setBrightness(value) {
       const v = clamp01(value);
@@ -122,14 +127,11 @@ export function createMasterChain(ctx: AudioContext): MasterChain {
     dispose() {
       for (const node of [
         ambience,
-        roomReturn,
-        room,
-        roomSend,
         safety,
+        limiter,
         master,
         glue,
         bus,
-        wet,
         convolver,
         send,
         dry,
